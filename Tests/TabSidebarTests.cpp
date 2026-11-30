@@ -277,3 +277,52 @@ auto tMoveCursorToTab =
 
     check(buffer.getCursorLine() == 2);
 };
+
+
+auto tLinesStayStaleWhileKeysArePending =
+    test("TabSidebar/after closing a tab, a half-typed g holds back the next title until it ends") = []
+{
+    auto buffer = makeBuffer({"youtube", "CowTerm"});
+    auto lines = makeLines({"youtube", "CowTerm"});
+    check(isClosing(typeKeys(buffer, {"d", "d"}), {firstTabId}));
+
+    lines.erase(lines.begin());
+    buffer.setLines(lines);
+    typeKeys(buffer, {"g"});
+
+    lines.front().text = "CowTerm/Fuzz";
+    buffer.setLines(lines);
+    check(buffer.getLines().front().text == "CowTerm");
+
+    typeKeys(buffer, {"g"});
+    check(buffer.getLines().front().text == "CowTerm/Fuzz");
+};
+
+auto tCancellingTypedKeysShowsWaitingLines =
+    test("TabSidebar/when the keyboard leaves mid-command, waiting lines show at once") = []
+{
+    for (auto& halfTyped: std::vector<std::vector<std::string>> {
+             {"g"}, {"2"}, {"d"}, {"d", "i"}, {"y"}, {"c"}, {"r"}, {"/", "C"}, {"?"}, {"2", ":"}})
+    {
+        auto buffer = makeBuffer({"CowTerm"});
+        typeKeys(buffer, halfTyped);
+        buffer.setLines(makeLines({"CowTerm/Fuzz"}));
+
+        buffer.cancelTypedKeys();
+
+        check(buffer.getLines().front().text == "CowTerm/Fuzz");
+        check(buffer.getStatusText().empty());
+        check(typeKeys(buffer, {"Esc"}).request == TabSidebarRequest::handKeyboardBack);
+    }
+};
+
+auto tCancellingASearchPutsTheCursorBack =
+    test("TabSidebar/a search cut off by the keyboard leaving puts the cursor back") = []
+{
+    auto buffer = makeBuffer({"Mail", "GitHub", "News"});
+    typeKeys(buffer, {"/", "N", "e"});
+    check(buffer.getCursorLine() == 2);
+
+    buffer.cancelTypedKeys();
+    check(buffer.getCursorLine() == 0);
+};

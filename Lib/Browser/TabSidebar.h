@@ -85,6 +85,11 @@ public:
 
     void moveCursorToTab(TabSidebarTabId tabId);
 
+    // Ends a half-typed count, operator, search or ex command as Esc would (a
+    // search puts the cursor back), and shows any lines that waited for it.
+    // For when the keyboard leaves the sidebar.
+    void cancelTypedKeys();
+
     TabSidebarOutcome handleKey(const VimKey& key);
 
     const std::vector<TabSidebarLine>& getLines() const;

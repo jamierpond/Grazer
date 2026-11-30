@@ -71,7 +71,7 @@ bool isCloseSelectionKey(const VimKey& key)
 }
 
 const auto deleteLineKey = VimKey {"d"};
-const auto leaveInsertModeKey = VimKey {"Esc"};
+const auto escapeKey = VimKey {"Esc"};
 } // namespace
 
 std::string getTabLineText(const std::string& title, const std::string& url)
@@ -165,6 +165,14 @@ void TabSidebarBuffer::moveCursorToTab(TabSidebarTabId tabId)
 {
     if (auto line = findLineOfTab(tabId))
         editor.setCursor(*line, 0);
+}
+
+void TabSidebarBuffer::cancelTypedKeys()
+{
+    if (isEditorTakingKeys())
+        editor.feed(escapeKey.name);
+
+    applyWaitingLines();
 }
 
 // "3D": the count is pending in the editor, and D is still ours.
@@ -297,7 +305,7 @@ TabSidebarOutcome TabSidebarBuffer::feedEditorWithoutEditing(const VimKey& key)
     editor.feed(key.name);
 
     if (editor.mode() == vim::Mode::insert)
-        editor.feed(leaveInsertModeKey.name);
+        editor.feed(escapeKey.name);
 
     if (editor.lines() == linesBefore)
         return {};

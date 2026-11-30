@@ -225,6 +225,12 @@ TabSidebarView::TabSidebarView()
 void TabSidebarView::setTabs(std::vector<grazer::TabSidebarLine> lines, std::int64_t newActiveTabId)
 {
     activeTabId = newActiveTabId;
+
+    // Nothing else tells the sidebar the keyboard left it (a click on the page,
+    // the palette), and a half-typed command would hold these lines back.
+    if (!hasFocus())
+        buffer.cancelTypedKeys();
+
     buffer.setLines(std::move(lines));
     updatePanel();
 }
