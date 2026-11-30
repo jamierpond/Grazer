@@ -94,3 +94,8 @@ coverage-reset host="" *arguments:
 [macos]
 apple-developer-account *arguments:
     node scripts/apple-developer-account.mjs {{arguments}}
+
+[doc('Save snapshots of the tab sidebar at several window shapes into a folder (needs just build)')]
+[macos]
+snapshot-tab-sidebar output_dir:
+    scripts/snapshot-tab-sidebar-macos.sh {{output_dir}}

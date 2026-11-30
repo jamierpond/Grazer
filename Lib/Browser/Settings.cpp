@@ -18,4 +18,16 @@ void SettingsStore::recordDeclinedDefaultBrowserOffer()
     settings.declinedDefaultBrowserOffer = true;
     document.set(settings);
 }
+
+bool SettingsStore::isTabSidebarShown()
+{
+    return document.get().showsTabSidebar;
+}
+
+void SettingsStore::setTabSidebarShown(bool isShown)
+{
+    auto settings = document.get();
+    settings.showsTabSidebar = isShown;
+    document.set(settings);
+}
 } // namespace grazer

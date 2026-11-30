@@ -18,6 +18,7 @@
 #include "Settings.h"
 #include "Sites.h"
 #include "TabExpiry.h"
+#include "TabSidebarView.h"
 #include "TabMatch.h"
 #include <GrazerPalette/Types.h>
 #include <GrazerPalette/Url.h>
@@ -43,7 +44,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -229,6 +232,7 @@ struct BrowserView final : View
         chromeBar.loadHTML(chromeBarHtml);
 
         addChildren({content, chromeBar});
+        wireTabSidebar();
     }
 
     // Keys back to whatever was taking them -- the palette input, else the
@@ -272,6 +276,10 @@ struct BrowserView final : View
     {
         auto bounds = getLocalBounds();
         chromeBar.setBounds(bounds.removeFromTop(chromeBarHeight));
+
+        if (tabSidebarShown)
+            tabSidebar.setBounds(bounds.removeFromLeft(calculateTabSidebarWidth(bounds.w)));
+
         content.setBounds(bounds);
 
         if (activeTab != nullptr)
@@ -432,7 +440,7 @@ struct BrowserView final : View
         tab.hasFinishedFirstLoad = true;
         updateLoadingBackdrop();
 
-        if (&tab == activeTab && !paletteOpen)
+        if (&tab == activeTab && canPageTakeKeys())
             tab.view().focusContent();
 
         updateChromeNav();
@@ -512,10 +520,11 @@ struct BrowserView final : View
         tab.view().setBounds(content.getLocalBounds());
         updateLoadingBackdrop();
 
-        if (!paletteOpen)
+        if (canPageTakeKeys())
             tab.view().focusContent();
 
         updateChromeNav();
+        syncTabSidebar();
         browser.scheduleRudderPush();
     }
 
@@ -927,6 +936,7 @@ struct BrowserView final : View
         }
 
         updateChromeNav();
+        syncTabSidebar();
         browser.scheduleRudderPush();
     }
 
@@ -1011,22 +1021,159 @@ struct BrowserView final : View
         else if (command.starts_with(openPaletteCommand))
             showPalette(getPaletteModeForKey(command),
                         getPaletteOpeningKey(command));
-        else if (command == "toggleBookmark")
+        else
+            runPageKeyCommand(command);
+    }
+
+    // The commands the page script posts for a key with no argument.
+    void runPageKeyCommand(const std::string& command)
+    {
+        auto* shared = &browser;
+        auto handlers = std::map<std::string_view, std::function<void()>> {
+            {"toggleBookmark", [this] { toggleActiveTabBookmark(); }},
+            {"closeTab", [this] { Threads::callAsync([this] { closeTab(activeTab, "key-x"); }); }},
+            {"nextTab", [this] { cycleTab(1); }},
+            {"prevTab", [this] { cycleTab(-1); }},
+            {"focusTabSidebar", [this] { focusTabSidebar("key-ctrl-s"); }},
+            {"newWindow", [shared] { Threads::callAsync([shared] { shared->openWindow(); }); }},
+        };
+
+        if (auto handler = handlers.find(command); handler != handlers.end())
+            handler->second();
+    }
+
+    void toggleActiveTabBookmark()
+    {
+        if (activeTab != nullptr)
+            toggleBookmark(activeTab->title, activeTab->url);
+    }
+
+    // --- Tab sidebar ------------------------------------------------------------
+
+    void wireTabSidebar()
+    {
+        tabSidebar.onSwitchToTab = [this](std::int64_t id)
+        { Threads::callAsync([this, id] { switchToTabFromSidebar(id); }); };
+        tabSidebar.onCloseTabs = [this](const std::vector<std::int64_t>& ids)
+        { Threads::callAsync([this, ids] { closeTabsFromSidebar(ids); }); };
+        tabSidebar.onHandKeyboardBack = [this] { handKeyboardBackFromSidebar("esc"); };
+        tabSidebar.onHide = [this] { hideTabSidebar("key-ctrl-s"); };
+
+        if (browser.settings.isTabSidebarShown())
+            showTabSidebar();
+    }
+
+    bool isTabSidebarTakingKeys() const { return tabSidebarShown && tabSidebar.hasFocus(); }
+
+    bool canPageTakeKeys() const { return !paletteOpen && !isTabSidebarTakingKeys(); }
+
+    // The menu item: shows the sidebar with the keyboard, or hides it.
+    void toggleTabSidebar()
+    {
+        if (tabSidebarShown)
+            hideTabSidebar("menu");
+        else
+            focusTabSidebar("menu");
+    }
+
+    // Ctrl+S on a page: the sidebar takes the keyboard, shown first if it was hidden.
+    void focusTabSidebar(const std::string& via)
+    {
+        if (paletteOpen)
+            return;
+
+        if (!tabSidebarShown)
         {
-            if (activeTab != nullptr)
-                toggleBookmark(activeTab->title, activeTab->url);
+            showTabSidebar();
+            rememberTabSidebarShown(true);
         }
-        else if (command == "closeTab")
-            Threads::callAsync([this] { closeTab(activeTab, "key-x"); });
-        else if (command == "nextTab")
-            cycleTab(1);
-        else if (command == "prevTab")
-            cycleTab(-1);
-        else if (command == "newWindow")
-        {
-            auto* shared = &browser;
-            Threads::callAsync([shared] { shared->openWindow(); });
-        }
+
+        logEvent("sidebar.focus", {{"via", via}});
+        tabSidebar.takeKeyboard();
+    }
+
+    void hideTabSidebar(const std::string& via)
+    {
+        if (!tabSidebarShown)
+            return;
+
+        logEvent("sidebar.hide", {{"via", via}});
+        tabSidebarShown = false;
+        tabSidebar.removeFromParent();
+        rememberTabSidebarShown(false);
+        resized();
+        focusPageIfItCanTakeKeys();
+    }
+
+    void showTabSidebar()
+    {
+        logEvent("sidebar.show");
+        tabSidebarShown = true;
+        addSubview(tabSidebar);
+        resized();
+        syncTabSidebar();
+    }
+
+    // A snapshot run has its own profile, but still leaves the setting alone.
+    void rememberTabSidebarShown(bool isShown)
+    {
+        if (!snapshotMode)
+            browser.settings.setTabSidebarShown(isShown);
+    }
+
+    void handKeyboardBackFromSidebar(const std::string& via)
+    {
+        logEvent("sidebar.hand-back", {{"via", via}});
+        focusPageIfItCanTakeKeys();
+        syncTabSidebar();
+    }
+
+    void focusPageIfItCanTakeKeys()
+    {
+        if (activeTab != nullptr && !paletteOpen)
+            activeTab->view().focusContent();
+    }
+
+    // Enter on a line: that tab, with the keyboard back on its page.
+    void switchToTabFromSidebar(std::int64_t id)
+    {
+        auto* tab = findTab(id);
+
+        if (tab == nullptr)
+            return;
+
+        logEvent("sidebar.switch", {{"tab", id}, {"url", tab->url}});
+        mru.touch(normalizeURL(tab->url));
+        switchTo(*tab);
+        handKeyboardBackFromSidebar("enter");
+    }
+
+    void closeTabsFromSidebar(const std::vector<std::int64_t>& ids)
+    {
+        logEvent("sidebar.close", {{"tabs", ids.size()}});
+
+        for (auto id: ids)
+            if (auto* tab = findTab(id))
+                closeTab(tab, "sidebar");
+    }
+
+    std::vector<TabSidebarLine> listTabSidebarLines() const
+    {
+        auto lines = std::vector<TabSidebarLine> {};
+
+        for (auto& tab: tabs)
+            lines.push_back({tab->id, getTabLineText(tab->title, tab->url)});
+
+        return lines;
+    }
+
+    void syncTabSidebar()
+    {
+        if (!tabSidebarShown)
+            return;
+
+        auto activeTabId = activeTab != nullptr ? activeTab->id : noTabId;
+        tabSidebar.setTabs(listTabSidebarLines(), activeTabId);
     }
 
     // --- Menu shortcuts ---------------------------------------------------------
@@ -1118,6 +1265,7 @@ struct BrowserView final : View
     }
 
     static constexpr auto everyOrigin = "*";
+    static constexpr auto noTabId = std::int64_t {-1};
     static constexpr auto homePage = homeURL;
     static constexpr auto homeTitle = "Home";
     static constexpr auto homePageHtml =
@@ -1196,6 +1344,8 @@ struct BrowserView final : View
     std::vector<GoItem> paletteFiltered;
     WebView chromeBar {getWebViewOptions()};
     PaletteView palette;
+    TabSidebarView tabSidebar;
+    bool tabSidebarShown = false;
     Threads::Timer previewTimer {[this] { handlePreviewTick(); }, 8};
 
     static constexpr auto idleTabCheckInterval = Time::MS {5 * 60 * 1000};
@@ -1662,6 +1812,12 @@ struct GrazerApp
                 runInFrontWindow([](BrowserView& view)
                                  { view.closeAllTabsExceptHome(); });
             },
+            .toggleTabSidebar =
+                [this]
+            {
+                logEvent("menu.toggle-tab-sidebar");
+                runInFrontWindow([](BrowserView& view) { view.toggleTabSidebar(); });
+            },
             .activePage = [this] { return getFrontWindowPage(); }};
     }
 
@@ -1672,9 +1828,10 @@ struct GrazerApp
 
 // --- Snapshot ------------------------------------------------------------------
 
-// `Grazer --snapshot <out.png> [--palette | --palette-normal] [--size <w>x<h>] [--js <script>] <url>...`: open the
-// URLs as tabs (the last one in front) in a window of that size (1400x900 by default),
-// wait for every page to load and settle, optionally open the palette over it,
+// `Grazer --snapshot <out.png> [--palette | --palette-normal] [--sidebar] [--sidebar-keys "<keys>"] [--size <w>x<h>]
+// [--js <script>] <url>...`: open the URLs as tabs (the last one in front) in a window of that size (1400x900 by
+// default), wait for every page to load and settle, optionally open the palette over it or give the tab sidebar the
+// keyboard and type space-separated VimEditor keys into it ("j j V k"),
 // and save the window's own rendering -- chrome bar, page and palette -- as a PNG. Real Grazer
 // pixels for the README on a machine where screencapture has no
 // screen-recording grant. Runs beside the installed browser: no lock, no
@@ -1687,6 +1844,8 @@ struct SnapshotRequest
     bool palette = false;
     // The palette as Esc leaves it: normal mode, block caret, NORMAL label.
     bool paletteInNormalMode = false;
+    bool sidebar = false;
+    std::vector<std::string> sidebarKeys;
     int width = 1400;
     int height = 900;
 };
@@ -1734,15 +1893,42 @@ struct SnapshotApp
         if (++settledTicks < 12)
             return;
 
-        if (snapshotRequest.palette && !view.paletteOpen)
+        if (showRequestedSidebarOrPalette())
         {
-            view.showPalette(PaletteMode::goFromHere, "snapshot");
-            enterPaletteNormalModeIfRequested();
-            settledTicks = 6;
+            settledTicks = overlaySettleStartTick;
             return;
         }
 
         captureSnapshot();
+    }
+
+    // Returns whether it showed one, which then needs time to draw.
+    bool showRequestedSidebarOrPalette()
+    {
+        if (snapshotRequest.sidebar)
+        {
+            showSidebarAndTypeKeys();
+            return true;
+        }
+
+        if (snapshotRequest.palette && !view.paletteOpen)
+        {
+            view.showPalette(PaletteMode::goFromHere, "snapshot");
+            enterPaletteNormalModeIfRequested();
+            return true;
+        }
+
+        return false;
+    }
+
+    void showSidebarAndTypeKeys()
+    {
+        view.focusTabSidebar("snapshot");
+
+        for (auto& key: snapshotRequest.sidebarKeys)
+            view.tabSidebar.handleVimKey(key);
+
+        snapshotRequest.sidebar = false;
     }
 
     void enterPaletteNormalModeIfRequested()
@@ -1834,6 +2020,7 @@ struct SnapshotApp
     }
 
     static constexpr auto snapshotScale = 2.f;
+    static constexpr auto overlaySettleStartTick = 6;
 
     Browser browser;
     BrowserView view {browser};
@@ -2091,6 +2278,51 @@ void parseSnapshotSize(const std::string& size, SnapshotRequest& request)
     std::from_chars(begin + separator + 1, end, request.height);
 }
 
+std::vector<std::string> splitSnapshotKeys(const std::string& keys)
+{
+    auto split = std::vector<std::string> {};
+    auto stream = std::istringstream {keys};
+
+    for (auto key = std::string {}; stream >> key;)
+        split.push_back(key);
+
+    return split;
+}
+
+// A snapshot flag and what it sets; `value` is the argument after it, for a flag that takes one.
+struct SnapshotFlag
+{
+    std::string_view name;
+    bool takesValue;
+    void (*apply)(SnapshotRequest& request, const std::string& value);
+};
+
+constexpr SnapshotFlag snapshotFlags[] = {
+    {"--palette", false, [](SnapshotRequest& request, const std::string&) { request.palette = true; }},
+    {"--palette-normal",
+     false,
+     [](SnapshotRequest& request, const std::string&) { request.palette = request.paletteInNormalMode = true; }},
+    {"--sidebar", false, [](SnapshotRequest& request, const std::string&) { request.sidebar = true; }},
+    {"--sidebar-keys",
+     true,
+     [](SnapshotRequest& request, const std::string& value)
+     {
+         request.sidebar = true;
+         request.sidebarKeys = splitSnapshotKeys(value);
+     }},
+    {"--size", true, [](SnapshotRequest& request, const std::string& value) { parseSnapshotSize(value, request); }},
+    {"--js", true, [](SnapshotRequest& request, const std::string& value) { request.script = value; }},
+};
+
+std::optional<SnapshotFlag> findSnapshotFlag(const std::string& argument)
+{
+    for (auto& flag: snapshotFlags)
+        if (flag.name == argument)
+            return flag;
+
+    return std::nullopt;
+}
+
 SnapshotRequest parseSnapshotRequest(int argc, char* argv[])
 {
     auto request = SnapshotRequest {};
@@ -2098,16 +2330,15 @@ SnapshotRequest parseSnapshotRequest(int argc, char* argv[])
 
     for (int i = 3; i < argc; ++i)
     {
-        if (std::string {argv[i]} == "--palette")
-            request.palette = true;
-        else if (std::string {argv[i]} == "--palette-normal")
-            request.palette = request.paletteInNormalMode = true;
-        else if (std::string {argv[i]} == "--size" && i + 1 < argc)
-            parseSnapshotSize(argv[++i], request);
-        else if (std::string {argv[i]} == "--js" && i + 1 < argc)
-            request.script = argv[++i];
-        else
-            request.urls.emplace_back(argv[i]);
+        auto argument = std::string {argv[i]};
+        auto flag = findSnapshotFlag(argument);
+
+        if (!flag)
+            request.urls.push_back(argument);
+        else if (!flag->takesValue)
+            flag->apply(request, {});
+        else if (i + 1 < argc)
+            flag->apply(request, argv[++i]);
     }
 
     return request;

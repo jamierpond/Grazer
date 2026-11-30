@@ -25,3 +25,20 @@ auto tDeclineIsRemembered =
     auto reread = SettingsStore {db};
     check(reread.hasDeclinedDefaultBrowserOffer());
 };
+
+auto tTabSidebarStartsHidden =
+    test("Settings/the tab sidebar starts hidden") = []
+{
+    auto db = testing::freshDatabase("settings-sidebar-fresh");
+
+    check(!SettingsStore {db}.isTabSidebarShown());
+};
+
+auto tTabSidebarIsRemembered =
+    test("Settings/showing the tab sidebar survives a reread") = []
+{
+    auto db = testing::freshDatabase("settings-sidebar-shown");
+    SettingsStore {db}.setTabSidebarShown(true);
+
+    check(SettingsStore {db}.isTabSidebarShown());
+};

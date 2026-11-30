@@ -8,8 +8,9 @@ namespace grazer
 struct Settings
 {
     bool declinedDefaultBrowserOffer = false;
+    bool showsTabSidebar = false;
 
-    MIRO_REFLECT(declinedDefaultBrowserOffer)
+    MIRO_REFLECT(declinedDefaultBrowserOffer, showsTabSidebar)
 };
 
 // App-wide preferences, one emberstore document.
@@ -19,6 +20,9 @@ struct SettingsStore
 
     bool hasDeclinedDefaultBrowserOffer();
     void recordDeclinedDefaultBrowserOffer();
+
+    bool isTabSidebarShown();
+    void setTabSidebarShown(bool isShown);
 
     emberstore::Document<Settings> document;
 };

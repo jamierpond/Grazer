@@ -93,23 +93,25 @@ add_library(GrazerBrowser STATIC
         Lib/Browser/Settings.cpp
         Lib/Browser/Sites.cpp
         Lib/Browser/TabExpiry.cpp
+        Lib/Browser/TabSidebar.cpp
         Lib/Browser/TabMatch.cpp)
 
 target_include_directories(GrazerBrowser PUBLIC Lib/Browser Source)
-target_link_libraries(GrazerBrowser PUBLIC eacp-core emberstore FrecencySearch GrazerPalette SearchKeys SessionLog RudderProtocol)
+target_link_libraries(GrazerBrowser PUBLIC eacp-core emberstore FrecencySearch GrazerPalette SearchKeys VimEditor SessionLog RudderProtocol)
 
 # eacp's bundle plist template plus http/https URL types, so Grazer can be
 # picked as the default browser and gets the URLs macOS opens with it.
 set(EACP_MACOS_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macOSBundleInfo.plist.in"
         CACHE INTERNAL "eacp macOS bundle Info.plist template")
 
-add_executable(Grazer Source/Main.cpp Source/LoadingBackdrop.cpp Source/PaletteView.cpp Source/PasskeyRequests.cpp)
+add_executable(Grazer Source/Main.cpp Source/LoadingBackdrop.cpp Source/PaletteView.cpp Source/PasskeyRequests.cpp Source/TabSidebarView.cpp Source/TextFitting.cpp)
 
 # eacp's Text/Font.h ends an `if constexpr` chain with a return MSVC calls
 # unreachable (C4702); that warning ignores /external:W0, so it would fail
-# PaletteView.cpp under -Werror until eacp fixes the header.
+# the natively drawn views under -Werror until eacp fixes the header.
 if (MSVC)
-    set_source_files_properties(Source/PaletteView.cpp PROPERTIES COMPILE_OPTIONS /wd4702)
+    set_source_files_properties(Source/PaletteView.cpp Source/TabSidebarView.cpp Source/TextFitting.cpp
+            PROPERTIES COMPILE_OPTIONS /wd4702)
 endif()
 
 set_target_properties(Grazer PROPERTIES

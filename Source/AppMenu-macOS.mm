@@ -54,6 +54,9 @@ void install(Window& window, const Actions& actions)
                                       [actions] { actions.reload(true); },
                                       commandShiftKey("r")));
     viewMenu.addSeparator();
+    viewMenu.add(MenuItem::withAction("Show or Hide Tab Sidebar",
+                                      [actions] { actions.toggleTabSidebar(); }));
+    viewMenu.addSeparator();
     viewMenu.add(MenuItem::withAction(
         "Zoom In",
         [actions]

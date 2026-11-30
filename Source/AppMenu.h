@@ -42,6 +42,10 @@ struct Actions
     // except Home ones.
     std::function<void()> closeAllTabs;
 
+    // View > Show or Hide Tab Sidebar (no shortcut): the front window's list of
+    // its tabs. The page takes Ctrl+S (see PageScript.h), so a site can keep it.
+    std::function<void()> toggleTabSidebar;
+
     // View > Zoom In / Zoom Out / Actual Size zoom this: the front window's
     // page. Not WebView::focused, which can be the chrome bar or palette.
     std::function<eacp::Graphics::WebView*()> activePage;

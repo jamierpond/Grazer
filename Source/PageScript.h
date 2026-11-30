@@ -461,6 +461,7 @@ static constexpr auto vimiumScriptSource = R"JS(
     // same-origin frames. A video already in picture in picture comes back.
 
     const pictureInPictureKey = '<C-p>';
+    const tabSidebarKey = '<C-s>';
 
     function collectVideos(root, videos) {
         for (const element of root.querySelectorAll('*')) {
@@ -536,6 +537,16 @@ static constexpr auto vimiumScriptSource = R"JS(
             && togglePictureInPicture()) {
             event.preventDefault();
             event.stopImmediatePropagation();
+            return;
+        }
+
+        // Ctrl+S: the tab sidebar takes the keyboard (BrowserView::focusTabSidebar).
+        if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+            && event.key.toLowerCase() === 's'
+            && allowedHere(tabSidebarKey)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            post('focusTabSidebar');
             return;
         }
 
