@@ -42,10 +42,10 @@ std::span<const std::string> getRemainingLines(const std::vector<std::string>& l
 // with only that block of whole lines gone.
 std::optional<int> countLinesRemovedAt(std::span<const std::string> before,
                                        std::span<const std::string> after,
-                                       int firstLine)
+                                       TabSidebarLineIndex firstLine)
 {
     auto removed = (int) before.size() - (int) after.size();
-    auto first = (std::size_t) firstLine;
+    auto first = (std::size_t) firstLine.value;
 
     if (removed <= 0 || first > after.size())
         return std::nullopt;
@@ -60,21 +60,18 @@ std::optional<int> countLinesRemovedAt(std::span<const std::string> before,
     return removed;
 }
 
-bool isEndSelectionKey(const std::string& key)
+bool isEndSelectionKey(const VimKey& key)
 {
-    return key == "Esc" || key == "V";
+    return key.name == "Esc" || key.name == "V";
 }
 
-bool isCloseSelectionKey(const std::string& key)
+bool isCloseSelectionKey(const VimKey& key)
 {
-    return key == "d" || key == "D" || key == "x";
+    return key.name == "d" || key.name == "D" || key.name == "x";
 }
 
-int clampLine(int line, std::size_t lineCount)
-{
-    auto lastLine = std::max((int) lineCount - 1, 0);
-    return std::clamp(line, 0, lastLine);
-}
+const auto deleteLineKey = VimKey {"d"};
+const auto leaveInsertModeKey = VimKey {"Esc"};
 } // namespace
 
 std::string getTabLineText(const std::string& title, const std::string& url)
@@ -108,26 +105,27 @@ void TabSidebarBuffer::setLines(std::vector<TabSidebarLine> newLines)
 
 void TabSidebarBuffer::replaceLines(std::vector<TabSidebarLine> newLines)
 {
-    auto oldCursorLine = getCursorLine();
+    auto oldCursorLine = TabSidebarLineIndex {getCursorLine()};
+    auto oldAnchorLine = TabSidebarLineIndex {visualAnchorLine.value_or(oldCursorLine.value)};
     auto cursorTab = getTabIdAtLine(oldCursorLine);
-    auto anchorTab = getTabIdAtLine(visualAnchorLine.value_or(oldCursorLine));
+    auto anchorTab = getTabIdAtLine(oldAnchorLine);
 
     lines = std::move(newLines);
     editor.setText(joinLineTexts(lines));
 
-    auto remapLine = [this](std::optional<std::int64_t> tabId, int oldLine)
+    auto remapLine = [this](std::optional<TabSidebarTabId> tabId, TabSidebarLineIndex oldLine)
     {
         if (tabId)
             if (auto line = findLineOfTab(*tabId))
                 return *line;
 
-        return clampLine(oldLine, lines.size());
+        return clampToLines(oldLine);
     };
 
     editor.setCursor(remapLine(cursorTab, oldCursorLine), 0);
 
     if (visualAnchorLine)
-        visualAnchorLine = remapLine(anchorTab, *visualAnchorLine);
+        visualAnchorLine = remapLine(anchorTab, oldAnchorLine);
 }
 
 void TabSidebarBuffer::applyWaitingLines()
@@ -140,33 +138,39 @@ void TabSidebarBuffer::applyWaitingLines()
     replaceLines(std::move(newLines));
 }
 
-std::optional<std::int64_t> TabSidebarBuffer::getTabIdAtLine(int line) const
+std::optional<TabSidebarTabId> TabSidebarBuffer::getTabIdAtLine(TabSidebarLineIndex line) const
 {
-    if (line < 0 || line >= (int) lines.size())
+    if (line.value < 0 || line.value >= (int) lines.size())
         return std::nullopt;
 
-    return lines[(std::size_t) line].tabId;
+    return TabSidebarTabId {lines[(std::size_t) line.value].tabId};
 }
 
-std::optional<int> TabSidebarBuffer::findLineOfTab(std::int64_t tabId) const
+int TabSidebarBuffer::clampToLines(TabSidebarLineIndex line) const
+{
+    auto lastLine = std::max((int) lines.size() - 1, 0);
+    return std::clamp(line.value, 0, lastLine);
+}
+
+std::optional<int> TabSidebarBuffer::findLineOfTab(TabSidebarTabId tabId) const
 {
     for (std::size_t index = 0; index < lines.size(); ++index)
-        if (lines[index].tabId == tabId)
+        if (lines[index].tabId == tabId.value)
             return (int) index;
 
     return std::nullopt;
 }
 
-void TabSidebarBuffer::moveCursorToTab(std::int64_t tabId)
+void TabSidebarBuffer::moveCursorToTab(TabSidebarTabId tabId)
 {
     if (auto line = findLineOfTab(tabId))
         editor.setCursor(*line, 0);
 }
 
 // "3D": the count is pending in the editor, and D is still ours.
-bool TabSidebarBuffer::isDAfterPendingKeys(const std::string& key) const
+bool TabSidebarBuffer::isDAfterPendingKeys(const VimKey& key) const
 {
-    return key == "D" && editor.mode() == vim::Mode::normal && !visualAnchorLine;
+    return key.name == "D" && editor.mode() == vim::Mode::normal && !visualAnchorLine;
 }
 
 bool TabSidebarBuffer::isEditorTakingKeys() const
@@ -174,7 +178,7 @@ bool TabSidebarBuffer::isEditorTakingKeys() const
     return editor.mode() != vim::Mode::normal || editor.hasPendingKeys();
 }
 
-TabSidebarOutcome TabSidebarBuffer::handleKey(const std::string& key)
+TabSidebarOutcome TabSidebarBuffer::handleKey(const VimKey& key)
 {
     auto outcome = std::optional<TabSidebarOutcome> {};
 
@@ -190,34 +194,34 @@ TabSidebarOutcome TabSidebarBuffer::handleKey(const std::string& key)
     return *outcome;
 }
 
-std::optional<TabSidebarOutcome> TabSidebarBuffer::handleSidebarKey(const std::string& key)
+std::optional<TabSidebarOutcome> TabSidebarBuffer::handleSidebarKey(const VimKey& key)
 {
     if (visualAnchorLine)
         return handleVisualModeKey(key);
 
-    if (key == "Esc")
+    if (key.name == "Esc")
         return TabSidebarOutcome {TabSidebarRequest::handKeyboardBack, {}};
 
-    if (key == "V")
+    if (key.name == "V")
     {
         visualAnchorLine = getCursorLine();
         return TabSidebarOutcome {};
     }
 
-    if (key == "Enter")
+    if (key.name == "Enter")
         return switchToTabUnderCursor();
 
-    if (key == "D")
+    if (key.name == "D")
         return closeLinesUnderCursor();
 
     // Ex commands have nothing to act on in a list of tabs.
-    if (key == ":")
+    if (key.name == ":")
         return TabSidebarOutcome {};
 
     return std::nullopt;
 }
 
-std::optional<TabSidebarOutcome> TabSidebarBuffer::handleVisualModeKey(const std::string& key)
+std::optional<TabSidebarOutcome> TabSidebarBuffer::handleVisualModeKey(const VimKey& key)
 {
     if (isEndSelectionKey(key))
     {
@@ -228,13 +232,13 @@ std::optional<TabSidebarOutcome> TabSidebarBuffer::handleVisualModeKey(const std
     if (isCloseSelectionKey(key))
         return closeSelectedLines();
 
-    if (key == "Enter")
+    if (key.name == "Enter")
     {
         visualAnchorLine.reset();
         return switchToTabUnderCursor();
     }
 
-    if (key == ":")
+    if (key.name == ":")
         return TabSidebarOutcome {};
 
     return std::nullopt;
@@ -243,10 +247,10 @@ std::optional<TabSidebarOutcome> TabSidebarBuffer::handleVisualModeKey(const std
 // D is dd here: a line is a whole tab. A count typed first ("3D") still counts.
 TabSidebarOutcome TabSidebarBuffer::closeLinesUnderCursor()
 {
-    auto outcome = feedEditorWithoutEditing("d");
+    auto outcome = feedEditorWithoutEditing(deleteLineKey);
 
     if (editor.hasPendingKeys())
-        outcome = feedEditorWithoutEditing("d");
+        outcome = feedEditorWithoutEditing(deleteLineKey);
 
     return outcome;
 }
@@ -260,7 +264,7 @@ TabSidebarOutcome TabSidebarBuffer::closeSelectedLines()
         return {};
 
     editor.setCursor(selection->firstLine, 0);
-    return makeCloseOutcome(selection->firstLine, selection->lastLine - selection->firstLine + 1);
+    return makeCloseOutcome({selection->firstLine, selection->lastLine - selection->firstLine + 1});
 }
 
 TabSidebarOutcome TabSidebarBuffer::switchToTabUnderCursor()
@@ -271,11 +275,12 @@ TabSidebarOutcome TabSidebarBuffer::switchToTabUnderCursor()
     return {TabSidebarRequest::switchToTab, {lines[(std::size_t) getCursorLine()].tabId}};
 }
 
-TabSidebarOutcome TabSidebarBuffer::makeCloseOutcome(int firstLine, int lineCount) const
+TabSidebarOutcome TabSidebarBuffer::makeCloseOutcome(TabSidebarLineRange range) const
 {
     auto outcome = TabSidebarOutcome {TabSidebarRequest::closeTabs, {}};
+    auto endLine = std::min(range.firstLine + range.lineCount, (int) lines.size());
 
-    for (auto line = firstLine; line < firstLine + lineCount && line < (int) lines.size(); ++line)
+    for (auto line = range.firstLine; line < endLine; ++line)
         outcome.tabIds.push_back(lines[(std::size_t) line].tabId);
 
     return outcome;
@@ -284,21 +289,21 @@ TabSidebarOutcome TabSidebarBuffer::makeCloseOutcome(int firstLine, int lineCoun
 // The text never changes here: an edit is undone at once, except that deleting
 // whole lines (dd, 3dd) asks for their tabs to be closed. The lines come back
 // when the browser sends the tabs still open.
-TabSidebarOutcome TabSidebarBuffer::feedEditorWithoutEditing(const std::string& key)
+TabSidebarOutcome TabSidebarBuffer::feedEditorWithoutEditing(const VimKey& key)
 {
     auto linesBefore = editor.lines();
     auto cursorLineBefore = getCursorLine();
 
-    editor.feed(key);
+    editor.feed(key.name);
 
     if (editor.mode() == vim::Mode::insert)
-        editor.feed("Esc");
+        editor.feed(leaveInsertModeKey.name);
 
     if (editor.lines() == linesBefore)
         return {};
 
     auto removedCount =
-        countLinesRemovedAt(getRemainingLines(linesBefore), getRemainingLines(editor.lines()), cursorLineBefore);
+        countLinesRemovedAt(getRemainingLines(linesBefore), getRemainingLines(editor.lines()), {cursorLineBefore});
 
     editor.setText(joinLineTexts(lines));
     editor.setCursor(cursorLineBefore, 0);
@@ -306,7 +311,7 @@ TabSidebarOutcome TabSidebarBuffer::feedEditorWithoutEditing(const std::string& 
     if (!removedCount)
         return {};
 
-    return makeCloseOutcome(cursorLineBefore, *removedCount);
+    return makeCloseOutcome({cursorLineBefore, *removedCount});
 }
 
 const std::vector<TabSidebarLine>& TabSidebarBuffer::getLines() const
@@ -316,7 +321,7 @@ const std::vector<TabSidebarLine>& TabSidebarBuffer::getLines() const
 
 int TabSidebarBuffer::getCursorLine() const
 {
-    return clampLine(editor.row(), lines.size());
+    return clampToLines({editor.row()});
 }
 
 std::optional<TabSidebarSelection> TabSidebarBuffer::getSelection() const
@@ -324,7 +329,7 @@ std::optional<TabSidebarSelection> TabSidebarBuffer::getSelection() const
     if (!visualAnchorLine || lines.empty())
         return std::nullopt;
 
-    auto anchor = clampLine(*visualAnchorLine, lines.size());
+    auto anchor = clampToLines({*visualAnchorLine});
     auto cursor = getCursorLine();
     return TabSidebarSelection {std::min(anchor, cursor), std::max(anchor, cursor)};
 }

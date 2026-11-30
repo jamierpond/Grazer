@@ -231,7 +231,7 @@ void TabSidebarView::setTabs(std::vector<grazer::TabSidebarLine> lines, std::int
 
 void TabSidebarView::takeKeyboard()
 {
-    buffer.moveCursorToTab(activeTabId);
+    buffer.moveCursorToTab({activeTabId});
     focus();
     updatePanel();
 }
@@ -243,7 +243,7 @@ void TabSidebarView::updatePanel()
 
 void TabSidebarView::handleVimKey(const std::string& key)
 {
-    auto outcome = buffer.handleKey(key);
+    auto outcome = buffer.handleKey({key});
     updatePanel();
     runOutcome(outcome);
 }

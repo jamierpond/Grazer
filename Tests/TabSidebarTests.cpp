@@ -41,7 +41,7 @@ TabSidebarOutcome typeKeys(TabSidebarBuffer& buffer, const std::vector<std::stri
     auto outcome = TabSidebarOutcome {};
 
     for (auto& key: keys)
-        outcome = buffer.handleKey(key);
+        outcome = buffer.handleKey({key});
 
     return outcome;
 }
@@ -273,7 +273,7 @@ auto tMoveCursorToTab =
     test("TabSidebar/the cursor can be put on a tab") = []
 {
     auto buffer = makeBuffer({"a", "b", "c"});
-    buffer.moveCursorToTab(firstTabId + 2);
+    buffer.moveCursorToTab({firstTabId + 2});
 
     check(buffer.getCursorLine() == 2);
 };

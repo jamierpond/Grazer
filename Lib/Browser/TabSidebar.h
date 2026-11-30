@@ -38,6 +38,31 @@ struct TabSidebarSelection
     int lastLine = 0;
 };
 
+// One key as VimEditor names it: "j", "Esc", "Enter".
+struct VimKey
+{
+    std::string name;
+};
+
+// A line of the sidebar, counted from 0 at the top.
+struct TabSidebarLineIndex
+{
+    int value = 0;
+};
+
+// `lineCount` lines from `firstLine` down.
+struct TabSidebarLineRange
+{
+    int firstLine = 0;
+    int lineCount = 0;
+};
+
+// The browser's id of the tab a line shows.
+struct TabSidebarTabId
+{
+    std::int64_t value = 0;
+};
+
 // The tab's title on one line, else its URL, else a placeholder.
 std::string getTabLineText(const std::string& title, const std::string& url);
 
@@ -47,7 +72,7 @@ float calculateTabSidebarWidth(float windowWidth);
 // The open tabs as a read-only vim buffer, one line each. Motions, counts and
 // search are VimEditor's; V selects whole lines; Enter switches to the tab
 // under the cursor; dd, D and d on a selection close tabs; Esc hands the
-// keyboard back. Keys are VimEditor's names: "j", "Esc", "Enter".
+// keyboard back.
 class TabSidebarBuffer
 {
 public:
@@ -58,9 +83,9 @@ public:
     // until it ends, since replacing the text would cancel it.
     void setLines(std::vector<TabSidebarLine> newLines);
 
-    void moveCursorToTab(std::int64_t tabId);
+    void moveCursorToTab(TabSidebarTabId tabId);
 
-    TabSidebarOutcome handleKey(const std::string& key);
+    TabSidebarOutcome handleKey(const VimKey& key);
 
     const std::vector<TabSidebarLine>& getLines() const;
     int getCursorLine() const;
@@ -72,18 +97,19 @@ public:
 
 private:
     bool isEditorTakingKeys() const;
-    bool isDAfterPendingKeys(const std::string& key) const;
-    std::optional<TabSidebarOutcome> handleSidebarKey(const std::string& key);
-    std::optional<TabSidebarOutcome> handleVisualModeKey(const std::string& key);
+    bool isDAfterPendingKeys(const VimKey& key) const;
+    std::optional<TabSidebarOutcome> handleSidebarKey(const VimKey& key);
+    std::optional<TabSidebarOutcome> handleVisualModeKey(const VimKey& key);
     TabSidebarOutcome closeLinesUnderCursor();
     TabSidebarOutcome closeSelectedLines();
     TabSidebarOutcome switchToTabUnderCursor();
-    TabSidebarOutcome feedEditorWithoutEditing(const std::string& key);
-    TabSidebarOutcome makeCloseOutcome(int firstLine, int lineCount) const;
+    TabSidebarOutcome feedEditorWithoutEditing(const VimKey& key);
+    TabSidebarOutcome makeCloseOutcome(TabSidebarLineRange range) const;
     void applyWaitingLines();
     void replaceLines(std::vector<TabSidebarLine> newLines);
-    std::optional<int> findLineOfTab(std::int64_t tabId) const;
-    std::optional<std::int64_t> getTabIdAtLine(int line) const;
+    std::optional<int> findLineOfTab(TabSidebarTabId tabId) const;
+    std::optional<TabSidebarTabId> getTabIdAtLine(TabSidebarLineIndex line) const;
+    int clampToLines(TabSidebarLineIndex line) const;
 
     vim::Editor editor;
     std::vector<TabSidebarLine> lines;
