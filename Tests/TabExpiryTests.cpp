@@ -73,14 +73,6 @@ auto tTooFewGapsUsesDefault =
     check(calculateRevisitGapCutoffMs({makeTabUsedAt({0, hourMs})}) == dayMs);
 };
 
-auto tTimeAwayDoesNotCount =
-    test("TabExpiry/time Grazer wasn't running is skipped") = []
-{
-    auto shifted = skipTimeAway({hourMs, 2 * hourMs}, dayMs);
-
-    check(shifted == std::vector<std::int64_t> {dayMs + hourMs, dayMs + 2 * hourMs});
-};
-
 auto tActivationsAreCapped =
     test("TabExpiry/only the most recent activations are kept") = []
 {
@@ -91,13 +83,4 @@ auto tActivationsAreCapped =
 
     check(times.size() < 100);
     check(times.back() == 99);
-};
-
-auto tSessionSkipsTimeClosed =
-    test("TabExpiry/a restored session's activations move past the time Grazer was closed") = []
-{
-    auto window = WindowSession {{"https://a.com"}, 0, {{{hourMs}}}};
-    auto state = skipTimeGrazerWasClosed({{window}, 2 * hourMs}, 5 * hourMs);
-
-    check(state.windows[0].activations[0].atMs == std::vector<std::int64_t> {4 * hourMs});
 };

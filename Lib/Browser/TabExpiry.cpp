@@ -69,32 +69,6 @@ std::vector<std::int64_t> recordTabActivation(std::vector<std::int64_t> activate
     return activatedAtMs;
 }
 
-std::vector<std::int64_t> skipTimeAway(std::vector<std::int64_t> activatedAtMs,
-                                       std::int64_t awayMs)
-{
-    if (awayMs <= 0)
-        return activatedAtMs;
-
-    for (auto& at: activatedAtMs)
-        at += awayMs;
-
-    return activatedAtMs;
-}
-
-SessionState skipTimeGrazerWasClosed(SessionState state, std::int64_t nowMs)
-{
-    if (state.savedAtMs <= 0)
-        return state;
-
-    auto awayMs = nowMs - state.savedAtMs;
-
-    for (auto& window: state.windows)
-        for (auto& tab: window.activations)
-            tab.atMs = skipTimeAway(std::move(tab.atMs), awayMs);
-
-    return state;
-}
-
 std::int64_t calculateRevisitGapCutoffMs(const std::vector<TabUse>& tabs)
 {
     auto gaps = collectRevisitGaps(tabs);

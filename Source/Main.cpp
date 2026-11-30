@@ -15,7 +15,6 @@
 #include "Places.h"
 #include "ReloadFromOrigin.h"
 #include "RudderContexts.h"
-#include "Session.h"
 #include "Settings.h"
 #include "Sites.h"
 #include "TabExpiry.h"
@@ -54,7 +53,7 @@ using namespace eacp;
 using namespace Graphics;
 using namespace grazer;
 
-// `Grazer --snapshot ...` (see main): a throwaway profile, no session, no
+// `Grazer --snapshot ...` (see main): a throwaway profile, no
 // control server, no Rudder -- it must never touch the running browser.
 static bool snapshotMode = false;
 
@@ -127,18 +126,18 @@ struct Tab
 
 struct BrowserWindow;
 
-// What every window shares: the profile's stores, the tab ids, the session,
+// What every window shares: the profile's stores, the tab ids,
 // and the CLI control plane and Rudder link, which see every window's tabs.
 // Each window has its own tabs, palette and chrome (BrowserView).
 struct Browser
 {
-    // Restores the last session's windows (or opens one) and starts serving
-    // the control plane and Rudder.
+    // Opens one window with a Home tab and starts serving the control plane
+    // and Rudder. Nothing from an earlier run is reopened.
     void start();
     void startSessionLog() const;
     void offerToBecomeDefaultBrowser();
 
-    BrowserWindow& openWindow(const WindowSession& state);
+    BrowserWindow& openWindow();
 
     // The user closed `window`: drop it, or quit if it's the last one.
     void closeWindow(BrowserWindow& window);
@@ -146,8 +145,6 @@ struct Browser
     // Where menu shortcuts and URLs from outside land: the window last
     // brought forward.
     BrowserWindow* frontWindow();
-
-    void saveSession();
 
     void setupControl();
     void setupRudder();
@@ -169,7 +166,6 @@ struct Browser
     SettingsStore settings {durable};
     MruStore mru {atomic};
     HistoryStore history {atomic};
-    SessionStore session {atomic};
     std::int64_t nextTabId = 0;
 
     PasskeyRequests passkeys {[this](std::int64_t id) -> PasskeyRequests::TabView
@@ -179,10 +175,6 @@ struct Browser
 
                                   return std::nullopt;
                               }};
-
-    // While the session's windows are being reopened, so the session isn't
-    // saved with only the ones made so far.
-    bool restoring = false;
 
     EA::OwnedVector<BrowserWindow> windows;
     BrowserWindow* activeWindow = nullptr;
@@ -291,59 +283,6 @@ struct BrowserView final : View
             palette.setBounds(getLocalBounds());
     }
 
-    // --- Session ----------------------------------------------------------------
-
-    void restoreSession(const WindowSession& state)
-    {
-        if (state.urls.empty())
-        {
-            openTab(homePage);
-            return;
-        }
-
-        for (std::size_t i = 0; i < state.urls.size(); ++i)
-            restoreTab(state.urls[i], getSavedActivations(state, i));
-
-        switchTo(*tabs[(int) state.active]);
-        closeIdleTabs();
-    }
-
-    static std::vector<std::int64_t> getSavedActivations(const WindowSession& state,
-                                                         std::size_t index)
-    {
-        if (index < state.activations.size())
-            return state.activations[index].atMs;
-
-        return {};
-    }
-
-    // A tab with no saved activations (a session from before they were kept)
-    // counts as used now, so it isn't closed the moment Grazer launches.
-    void restoreTab(const std::string& url, std::vector<std::int64_t> activatedAtMs)
-    {
-        auto& tab = createTab(url);
-        tab.activatedAtMs = std::move(activatedAtMs);
-
-        if (tab.activatedAtMs.empty())
-            tab.activatedAtMs.push_back(MruStore::nowMs());
-    }
-
-    WindowSession windowSession()
-    {
-        auto state = WindowSession {};
-
-        for (auto& tab: tabs)
-        {
-            state.urls.push_back(tab->url);
-            state.activations.push_back({tab->activatedAtMs});
-        }
-
-        state.active = std::max(tabs.getIndexOfItem(activeTab), 0);
-        return state;
-    }
-
-    void saveSession() { browser.saveSession(); }
-
     // --- Tabs -----------------------------------------------------------------
 
     Tab& createTab(const std::string& url)
@@ -358,8 +297,8 @@ struct BrowserView final : View
 
         wireTab(tab);
 
-        // Known before any navigation event arrives, so a session save that
-        // lands mid-load (or a load that fails outright) keeps the tab.
+        // Known before any navigation event arrives, so the palette and Rudder
+        // list a tab that is still loading (or failed outright) by its URL.
         tab.url = url;
         tab.openedUrl = url;
         loadInto(tab, url);
@@ -577,7 +516,6 @@ struct BrowserView final : View
             tab.view().focusContent();
 
         updateChromeNav();
-        saveSession();
         browser.scheduleRudderPush();
     }
 
@@ -601,8 +539,7 @@ struct BrowserView final : View
     }
 
     // Closes tabs left unused longer than the user's usual time to come back
-    // to one (see TabExpiry.h). They stay in history. Runs at launch and on
-    // idleTabTimer; the save also keeps savedAtMs current.
+    // to one (see TabExpiry.h). They stay in history. Runs on idleTabTimer.
     void closeIdleTabs()
     {
         if (!paletteOpen)
@@ -977,9 +914,9 @@ struct BrowserView final : View
         syncPalette();
     }
 
-    // Keep the on-disk session current and, while the palette is open, rebuild
-    // and re-rank its list. Called on every tab/place mutation; showPalette
-    // calls it too, so a closed palette needn't rank anything.
+    // While the palette is open, rebuild and re-rank its list. Called on every
+    // tab/place mutation; showPalette calls it too, so a closed palette needn't
+    // rank anything.
     void syncPalette()
     {
         if (paletteOpen)
@@ -989,7 +926,6 @@ struct BrowserView final : View
             publishResults();
         }
 
-        saveSession();
         updateChromeNav();
         browser.scheduleRudderPush();
     }
@@ -1089,7 +1025,7 @@ struct BrowserView final : View
         else if (command == "newWindow")
         {
             auto* shared = &browser;
-            Threads::callAsync([shared] { shared->openWindow({}); });
+            Threads::callAsync([shared] { shared->openWindow(); });
         }
     }
 
@@ -1270,7 +1206,7 @@ struct BrowserView final : View
 // closes its tabs; the app quits with the last window.
 struct BrowserWindow
 {
-    BrowserWindow(Browser& browserToUse, const WindowSession& state)
+    explicit BrowserWindow(Browser& browserToUse)
         : browser(browserToUse)
     {
         view.onToggleMaximize = [this] { window.toggleMaximize(); };
@@ -1283,7 +1219,7 @@ struct BrowserWindow
             }
         };
 
-        view.restoreSession(state);
+        view.openTab(BrowserView::homePage);
         window.setContentView(view);
         window.toggleMaximize();
     }
@@ -1331,7 +1267,7 @@ struct BrowserWindow
     Browser& browser;
 
     // Set once the user closed it: it lingers until the end of the event
-    // loop turn, but is no longer part of the session.
+    // loop turn, but is no longer one of the open windows.
     bool closed = false;
 
     BrowserView view {browser};
@@ -1354,19 +1290,9 @@ void Browser::start()
     setupControl();
     setupRudder();
 
-    auto state = skipTimeGrazerWasClosed(session.load(), MruStore::nowMs());
-    restoring = true;
+    openWindow();
 
-    if (state.windows.empty())
-        openWindow({});
-
-    for (auto& window: state.windows)
-        openWindow(window);
-
-    restoring = false;
-    saveSession();
-
-    // Deferred so the restored windows are on screen behind the alert.
+    // Deferred so the window is on screen behind the alert.
     Threads::callAsync([this] { offerToBecomeDefaultBrowser(); });
 }
 
@@ -1397,12 +1323,11 @@ void Browser::offerToBecomeDefaultBrowser()
 #endif
 }
 
-BrowserWindow& Browser::openWindow(const WindowSession& state)
+BrowserWindow& Browser::openWindow()
 {
-    logEvent("window.open", {{"saved-tabs", state.urls.size()}});
-    auto& window = windows.createNew(*this, state);
+    logEvent("window.open");
+    auto& window = windows.createNew(*this);
     activeWindow = &window;
-    saveSession();
     scheduleRudderPush();
     return window;
 }
@@ -1414,7 +1339,6 @@ void Browser::closeWindow(BrowserWindow& window)
     auto open = std::count_if(
         windows.begin(), windows.end(), [](auto& each) { return !each->closed; });
 
-    // The last window's tabs stay in the session for the next launch.
     if (open <= 1)
     {
         logEvent("window.close", {{"last", true}});
@@ -1427,8 +1351,6 @@ void Browser::closeWindow(BrowserWindow& window)
 
     if (activeWindow == &window)
         activeWindow = nullptr;
-
-    saveSession();
 
     Threads::callAsync(
         [this, closing = &window]
@@ -1448,21 +1370,6 @@ BrowserWindow* Browser::frontWindow()
             return window.get();
 
     return nullptr;
-}
-
-void Browser::saveSession()
-{
-    if (snapshotMode || restoring)
-        return;
-
-    auto state = SessionState {};
-    state.savedAtMs = MruStore::nowMs();
-
-    for (auto& window: windows)
-        if (!window->closed)
-            state.windows.push_back(window->view.windowSession());
-
-    session.save(std::move(state));
 }
 
 // --- CLI control plane ------------------------------------------------------
@@ -1715,7 +1622,7 @@ struct GrazerApp
                 [this]
             {
                 logEvent("menu.new-window");
-                browser.openWindow({});
+                browser.openWindow();
             },
             .newTab =
                 [this]

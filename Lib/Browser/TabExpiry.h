@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Session.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -20,15 +18,6 @@ struct TabUse
 // Adds an activation at `nowMs`, keeping only the most recent ones.
 std::vector<std::int64_t> recordTabActivation(std::vector<std::int64_t> activatedAtMs,
                                               std::int64_t nowMs);
-
-// Moves every activation later by `awayMs`, so time Grazer wasn't running
-// doesn't count as idle time.
-std::vector<std::int64_t> skipTimeAway(std::vector<std::int64_t> activatedAtMs,
-                                       std::int64_t awayMs);
-
-// skipTimeAway for every tab in `state`, by how long ago it was saved: idle
-// time only counts while Grazer runs.
-SessionState skipTimeGrazerWasClosed(SessionState state, std::int64_t nowMs);
 
 // How long the user usually takes to come back to a tab: the 90th percentile
 // of the gaps between consecutive activations across all tabs, clamped to a

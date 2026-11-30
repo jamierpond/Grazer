@@ -71,7 +71,7 @@ set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
 # so only Grazer's code is counted.
 pond_add_line_coverage_counters()
 
-# Grazer's browser logic (places, history, session, tab expiry) lives in a
+# Grazer's browser logic (places, history, tab expiry) lives in a
 # plain static library so it stays unit-testable without the app shell. The
 # palette's ordering and the URL rules are PondDev's GrazerPalette, which
 # Rudder runs too. Source is on the include path for the app headers the tests
@@ -90,7 +90,6 @@ add_library(GrazerBrowser STATIC
         Lib/Browser/PasskeyReply.cpp
         Lib/Browser/Places.cpp
         Lib/Browser/RudderContexts.cpp
-        Lib/Browser/Session.cpp
         Lib/Browser/Settings.cpp
         Lib/Browser/Sites.cpp
         Lib/Browser/TabExpiry.cpp

@@ -8,7 +8,6 @@ add_executable(GrazerTests
         PasskeyTests.cpp
         PlacesTests.cpp
         RudderContextsTests.cpp
-        SessionTests.cpp
         SettingsTests.cpp
         SitesTests.cpp
         TabExpiryTests.cpp
