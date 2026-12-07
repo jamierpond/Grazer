@@ -20,6 +20,7 @@
 #include "TabExpiry.h"
 #include "TabSidebarView.h"
 #include "TabMatch.h"
+#include "TabViewing.h"
 #include <GrazerPalette/Types.h>
 #include <GrazerPalette/Url.h>
 
@@ -246,14 +247,14 @@ struct BrowserView final : View
             activeTab->view().focusContent();
     }
 
-    // Switches to the tab without bringing Grazer forward. An open palette
+    // Shows the tab without bringing Grazer forward. An open palette
     // would preview its selection right back over it.
-    void showTab(Tab& tab)
+    void showTabFromOutside(Tab& tab, TabShowing reason)
     {
         if (paletteOpen)
             hidePalette();
 
-        switchTo(tab);
+        showTabAs(tab, reason);
     }
 
     Tab* openTabFor(const std::string& url)
@@ -486,7 +487,8 @@ struct BrowserView final : View
         tab.failed = false;
         history.recordVisit(url, "", MruStore::nowMs());
 
-        if (&tab == activeTab)
+        // A tab only previewed is not in use.
+        if (&tab == activeTab && tab.id == lastViewedTabId)
             mru.touch(normalizeURL(url));
     }
 
@@ -503,19 +505,33 @@ struct BrowserView final : View
         return true;
     }
 
-    void switchTo(Tab& tab)
+    void switchTo(Tab& tab) { showTabAs(tab, TabShowing::commit); }
+
+    void showTabAs(Tab& tab, TabShowing reason)
     {
-        if (activeTab == &tab)
+        auto isView = isTabShowingAView(reason, {tab.id, lastViewedTabId, paletteOpen});
+
+        if (activeTab != &tab)
+            putTabOnScreen(tab, reason);
+
+        if (!isView)
             return;
 
+        logEvent("tab.view", {{"tab", tab.id}, {"via", getTabShowingName(reason)}});
+        lastViewedTabId = tab.id;
+        tab.lastActivatedSequence = ++activationSequence;
+        tab.activatedAtMs =
+            recordTabActivation(std::move(tab.activatedAtMs), MruStore::nowMs());
+    }
+
+    void putTabOnScreen(Tab& tab, TabShowing reason)
+    {
         if (activeTab != nullptr)
             activeTab->view().removeFromParent();
 
         activeTab = &tab;
-        logEvent("tab.switch", {{"tab", tab.id}, {"url", tab.url}});
-        tab.lastActivatedSequence = ++activationSequence;
-        tab.activatedAtMs =
-            recordTabActivation(std::move(tab.activatedAtMs), MruStore::nowMs());
+        logEvent(reason == TabShowing::preview ? "tab.preview" : "tab.switch",
+                 {{"tab", tab.id}, {"url", tab.url}});
         content.addSubview(tab.view());
         tab.view().setBounds(content.getLocalBounds());
         updateLoadingBackdrop();
@@ -830,7 +846,7 @@ struct BrowserView final : View
             return;
 
         if (auto* tab = findTab(item.tabId))
-            switchTo(*tab);
+            showTabAs(*tab, TabShowing::preview);
     }
 
     // Enter / ⌘Enter: open the highlighted row. With none, nothing happens.
@@ -890,10 +906,11 @@ struct BrowserView final : View
             return;
         }
 
-        switchTo(*startingTab);
+        showTabAs(*startingTab, TabShowing::preview);
 
         if (opening == PaletteOpening::loadInThisTab || isHomeURL(startingTab->url))
         {
+            switchTo(*startingTab);
             logEvent("palette.result",
                      {{"action", "load-here"},
                       {"tab", startingTab->id},
@@ -911,7 +928,7 @@ struct BrowserView final : View
         logEvent("palette.cancel", {{"via", "esc"}});
 
         if (originTab != nullptr && originTab != activeTab)
-            switchTo(*originTab);
+            showTabAs(*originTab, TabShowing::preview);
 
         hidePalette();
     }
@@ -1332,6 +1349,7 @@ struct BrowserView final : View
     EA::OwnedVector<Tab> tabs;
     Tab* activeTab = nullptr;
     std::int64_t activationSequence = 0;
+    std::optional<std::int64_t> lastViewedTabId;
     Tab* originTab = nullptr;
     std::int64_t& nextTabId = browser.nextTabId;
     std::int64_t generation = 0;
@@ -1365,6 +1383,9 @@ struct BrowserWindow
             if (isKey && !closed)
             {
                 browser.activeWindow = this;
+                // A tab a preview left showing is in use once the window takes the keys.
+                if (view.activeTab != nullptr)
+                    view.showTabAs(*view.activeTab, TabShowing::windowBecameKey);
                 browser.scheduleRudderPush();
             }
         };
@@ -1601,7 +1622,7 @@ void Browser::setupRudder()
         logEvent("rudder.preview", {{"context", contextId}});
         if (auto id = parseRudderTabId(contextId))
             if (auto [window, tab] = findTab(*id); tab != nullptr)
-                window->view.showTab(*tab);
+                window->view.showTabFromOutside(*tab, TabShowing::preview);
     };
 }
 
@@ -1683,7 +1704,7 @@ Control::Ack Browser::focusTabById(std::int64_t id)
         return {false, "no open tab with id " + std::to_string(id)};
 
     mru.touch(normalizeURL(tab->url));
-    window->view.showTab(*tab);
+    window->view.showTabFromOutside(*tab, TabShowing::commit);
     window->raise();
     return {true, ""};
 }
@@ -1705,7 +1726,7 @@ Control::Ack Browser::openUrlFromControl(const std::string& text)
         if (auto* open = window->view.openTabFor(url))
         {
             mru.touch(normalizeURL(open->url));
-            window->view.showTab(*open);
+            window->view.showTabFromOutside(*open, TabShowing::commit);
             window->raise();
             return {true, ""};
         }

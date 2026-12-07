@@ -94,7 +94,8 @@ add_library(GrazerBrowser STATIC
         Lib/Browser/Sites.cpp
         Lib/Browser/TabExpiry.cpp
         Lib/Browser/TabSidebar.cpp
-        Lib/Browser/TabMatch.cpp)
+        Lib/Browser/TabMatch.cpp
+        Lib/Browser/TabViewing.cpp)
 
 target_include_directories(GrazerBrowser PUBLIC Lib/Browser Source)
 target_link_libraries(GrazerBrowser PUBLIC eacp-core emberstore FrecencySearch GrazerPalette SearchKeys VimEditor SessionLog RudderProtocol)

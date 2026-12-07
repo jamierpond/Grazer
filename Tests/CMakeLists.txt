@@ -12,7 +12,8 @@ add_executable(GrazerTests
         SitesTests.cpp
         TabExpiryTests.cpp
         TabSidebarTests.cpp
-        TabMatchTests.cpp)
+        TabMatchTests.cpp
+        TabViewingTests.cpp)
 
 target_link_libraries(GrazerTests PRIVATE NanoTest NanoTestMain GrazerBrowser)
 nano_discover_tests(GrazerTests)
